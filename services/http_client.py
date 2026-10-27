@@ -16,6 +16,10 @@ from core.logging import get_logger
 
 logger = get_logger(__name__)
 
+# How long an allow-all fallback (robots.txt fetch failed transiently) is
+# trusted before robots.txt is read again.
+_ROBOTS_RETRY_SECONDS = 300.0
+
 
 class RobotsDisallowedError(Exception):
     """Raised when robots.txt disallows fetching a URL."""
@@ -55,6 +59,7 @@ class CrawlHttpClient:
         self._max_retries = max_retries
         self._respect_robots_txt = respect_robots_txt
         self._robots_cache: dict[str, urllib.robotparser.RobotFileParser] = {}
+        self._robots_retry_at: dict[str, float] = {}
         self._last_request_at: float = 0.0
 
     def _throttle(self) -> None:
@@ -63,23 +68,53 @@ class CrawlHttpClient:
         if wait > 0:
             time.sleep(wait)
 
+    def _fetch_robots(self, origin: str) -> tuple[urllib.robotparser.RobotFileParser, bool]:
+        """Return (parser, definitive). `definitive` is False when the fetch
+        failed transiently and the allow-all fallback should be retried later.
+
+        Fetched through our own session rather than `RobotFileParser.read()`:
+        that uses urllib's "Python-urllib" User-Agent (which WAFs commonly
+        403), has no timeout, ignores `ca_bundle_path`, and treats a 401/403
+        as "disallow everything".
+        """
+        parser = urllib.robotparser.RobotFileParser()
+        parser.set_url(urljoin(origin, "/robots.txt"))
+        try:
+            response = self._session.get(parser.url, timeout=self._timeout)
+        except requests.RequestException as exc:
+            logger.warning("Could not fetch robots.txt for %s (%s); allowing for now", origin, exc)
+            parser.allow_all = True
+            return parser, False
+        if response.status_code >= 500 or response.status_code == 429:
+            logger.warning("robots.txt for %s returned %d; allowing for now", origin, response.status_code)
+            parser.allow_all = True
+            return parser, False
+        if response.status_code >= 400:
+            # No robots.txt (404), or one we're not allowed to read: no
+            # rules apply, same as Google's crawler treats any other 4xx.
+            parser.allow_all = True
+            return parser, True
+        parser.parse(response.text.splitlines())
+        return parser, True
+
     def _robots_allowed(self, url: str) -> bool:
         if not self._respect_robots_txt:
             return True
         parsed = urlparse(url)
         origin = f"{parsed.scheme}://{parsed.netloc}"
-        parser = self._robots_cache.get(origin)
-        if parser is None:
-            parser = urllib.robotparser.RobotFileParser()
-            parser.set_url(urljoin(origin, "/robots.txt"))
-            try:
-                parser.read()
-            except Exception:
-                # If robots.txt can't be fetched, fail open (assume allowed)
-                # rather than blocking the sync on an unrelated network blip.
-                logger.warning("Could not fetch robots.txt for %s; allowing by default", origin)
-            self._robots_cache[origin] = parser
-        return parser.can_fetch(self._user_agent, url)
+        cached = self._robots_cache.get(origin)
+        retry_at = self._robots_retry_at.get(origin)
+        if cached is None or (retry_at is not None and time.monotonic() >= retry_at):
+            cached, definitive = self._fetch_robots(origin)
+            self._robots_cache[origin] = cached
+            if definitive:
+                self._robots_retry_at.pop(origin, None)
+            else:
+                # Fail open on a transient error rather than blocking the
+                # sync, but re-read later so a one-off blip doesn't make the
+                # whole run ignore the site's real Disallow rules.
+                self._robots_retry_at[origin] = time.monotonic() + _ROBOTS_RETRY_SECONDS
+        return cached.can_fetch(self._user_agent, url)
 
     def _do_get(self, url: str) -> requests.Response:
         last_error: Exception | None = None

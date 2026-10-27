@@ -27,7 +27,7 @@ def list_manufacturers() -> list[ManufacturerOut]:
         ManufacturerOut(key=c.key, display_name=c.display_name, base_url=c.base_url)
         for c in registry.list_manufacturers()
     ]
-    if not settings.google_spreadsheet_id or not settings.google_sheets_credentials_path:
+    if not settings.google_sheets_configured:
         return out
 
     known_keys = {m.key for m in out}
@@ -60,7 +60,7 @@ def list_products(manufacturer: str) -> list[dict[str, str]]:
     needed by anything today (this endpoint isn't wired into the UI; it
     exists for manual verification).
     """
-    if not settings.google_spreadsheet_id or not settings.google_sheets_credentials_path:
+    if not settings.google_sheets_configured:
         raise HTTPException(status_code=400, detail="Google Sheets (GOOGLE_SPREADSHEET_ID) is not configured")
 
     exporter = GoogleSheetsExporter(settings.google_sheets_credentials_path, settings.google_spreadsheet_id)

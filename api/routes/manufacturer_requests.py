@@ -54,7 +54,7 @@ def _normalize_website_url(raw: str) -> str:
 
 
 def _new_brand_store() -> NewBrandStore:
-    if not settings.google_spreadsheet_id or not settings.google_sheets_credentials_path:
+    if not settings.google_sheets_configured:
         raise HTTPException(status_code=400, detail="Google Sheets (GOOGLE_SPREADSHEET_ID) is not configured")
     spreadsheet = open_admin_spreadsheet(settings.google_sheets_credentials_path, settings.google_spreadsheet_id)
     return NewBrandStore(spreadsheet)

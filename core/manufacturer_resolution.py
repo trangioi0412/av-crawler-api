@@ -31,7 +31,7 @@ def build_ai_config(key: str, display_name: str, base_url: str) -> ManufacturerC
 
 
 def _system_config_store() -> SystemConfigStore:
-    if not settings.google_spreadsheet_id or not settings.google_sheets_credentials_path:
+    if not settings.google_sheets_configured:
         raise RuntimeError(
             "Google Sheets is not configured (GOOGLE_SPREADSHEET_ID / credentials) -- "
             "DataCrawler_System_Config is the only place brand websites are looked up."

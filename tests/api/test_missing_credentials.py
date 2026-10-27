@@ -21,7 +21,10 @@ def client() -> Iterator[TestClient]:
 
 
 def test_missing_credentials_file_returns_json_503(client: TestClient, monkeypatch):
+    credentials_path_seen = []
+
     def _raise_missing_file(credentials_path, spreadsheet_id):
+        credentials_path_seen.append(credentials_path)
         raise FileNotFoundError(f"Google service-account credentials file not found: {credentials_path}")
 
     monkeypatch.setattr("services.admin_sheets.open_spreadsheet", _raise_missing_file)
@@ -29,4 +32,7 @@ def test_missing_credentials_file_returns_json_503(client: TestClient, monkeypat
     response = client.get("/api/manufacturers")
 
     assert response.status_code == 503
-    assert "credentials file not found" in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert "credentials file not found" in detail
+    # The local path is logged, never returned.
+    assert str(credentials_path_seen[0]) not in detail

@@ -20,8 +20,83 @@ cp .env.example .env
 uvicorn main:app --reload --port 8000
 ```
 
-- `GET http://localhost:8000/health` → `{"status": "ok"}`
-- `GET http://localhost:8000/docs` → interactive OpenAPI docs (FastAPI default)
+## Checking that it works
+
+Run these in order; each one checks more than the one before:
+
+| Check | Expect | Proves |
+|---|---|---|
+| `GET /health` | `200 {"status": "ok"}` | the process is up (nothing else) |
+| `GET /health/ready` | `200 {"status": "ready"}` | the Google spreadsheet opens (credentials + ID + sharing are right). `503` otherwise -- the reason is in the server log |
+| `GET /api/manufacturers` (with `X-API-Key`) | `200` + a list of brands | the API key and the sheet tabs are read correctly |
+| `GET /api/sync/jobs` (with `X-API-Key`) | `200` + recent jobs | the `DataCrawler_Sync_logs` tab is readable |
+| `GET /docs` | Swagger UI | try any route by hand ("Authorize" button takes the key) |
+
+```bash
+curl http://localhost:8000/health/ready
+curl -H "X-API-Key: $API_KEY" http://localhost:8000/api/manufacturers
+```
+
+A real end-to-end check (writes to the spreadsheet): `POST /api/sync/manufacturer`
+with `{"manufacturer": "hdcvt"}`, then poll `GET /api/sync/status/{job_id}`
+until `status` is `completed` or `failed`.
+
+## API
+
+Every `/api/*` route requires the header `X-API-Key: <API_KEY>` (see
+`api/security.py`); `/health*` and `/docs` don't. With `API_KEY` unset or
+empty every `/api/*` request gets 503 -- for local development without a key
+set `ALLOW_NO_API_KEY=true` (never on a deployed instance). `/health/ready`
+caches its result for 60 s so polling it can't eat the Sheets quota.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | liveness |
+| GET | `/health/ready` | readiness (spreadsheet reachable) |
+| GET | `/api/manufacturers` | syncable brands (one per sheet tab) |
+| GET | `/api/products?manufacturer=<key>` | a brand's rows |
+| POST | `/api/sync/manufacturer` | `{"manufacturer": "<key>"}` → `202 {job_id}` |
+| POST | `/api/sync/all` | sync every brand, one after another → `202` |
+| GET | `/api/sync/status/{job_id}` | live progress of one job |
+| GET | `/api/sync/jobs` | recent jobs (in-memory + `DataCrawler_Sync_logs`) |
+| POST | `/api/manufacturer-requests` | submit a "new brand" request |
+| GET | `/api/manufacturer-requests` | list requests |
+| PATCH | `/api/manufacturer-requests/{slug}` | update a request |
+| POST | `/api/manufacturer-requests/{slug}/preview` | AI extraction preview (needs Ollama) |
+| POST | `/api/manufacturer-requests/{slug}/approve` | approve + start the first sync → `202` |
+| POST | `/api/images/download?manufacturer=<key>` | download a brand's images to `Data/<key>/` |
+
+## Deploying
+
+This service must run as **one long-lived process**, not serverless (so not
+on Vercel next to AV_Catalog):
+
+- Sync jobs run as in-process background tasks and take minutes.
+- Live job status lives in memory (`services/job_store.py`): run exactly one
+  worker (`--workers 1`), or status polling hits the wrong process.
+  Restarting the process abandons running jobs.
+- `POST /api/images/download` writes to `Data/` on local disk.
+- The AI adapter needs an Ollama server with `OLLAMA_MODEL` pulled
+  (`OLLAMA_HOST`); brands with a code adapter don't.
+
+A company machine or VPS works. Steps:
+
+1. Install Python 3.12+, clone the repo, `pip install -r requirements.txt`.
+2. Put the service-account key at `credentials/google-service-account.json`
+   and create `.env` from `.env.example` with `GOOGLE_SPREADSHEET_ID`, a new
+   random `API_KEY`, and `LOG_LEVEL=INFO`. `CORS_ORIGINS` doesn't matter
+   for AV_Catalog (it calls server-to-server).
+3. Run `uvicorn main:app --host 127.0.0.1 --port 8000 --workers 1` under a
+   process manager that restarts it (NSSM or Task Scheduler on Windows,
+   systemd on Linux).
+4. Publish it over HTTPS -- Vercel must be able to reach it. E.g. Cloudflare
+   Tunnel (`cloudflared tunnel --url http://127.0.0.1:8000`, or a named
+   tunnel on your domain) or a reverse proxy (Caddy/nginx) with a certificate.
+   Don't expose plain HTTP: the API key travels in a header.
+5. Check `https://<host>/health/ready` → `ready`.
+6. In AV_Catalog's Vercel project set `MANUFACTURER_SYNC_API_URL=https://<host>`
+   (no trailing slash) and `MANUFACTURER_SYNC_API_KEY=<same API_KEY>`, then
+   redeploy AV_Catalog.
 
 ## Google Sheets -- the only persistence layer
 

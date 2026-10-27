@@ -22,7 +22,7 @@ DATA_DIR = BASE_DIR / "Data"
 
 @router.post("/download", response_model=ImageDownloadResponse)
 def download_images(manufacturer: str) -> ImageDownloadResponse:
-    if not settings.google_spreadsheet_id or not settings.google_sheets_credentials_path:
+    if not settings.google_sheets_configured:
         raise HTTPException(status_code=400, detail="Google Sheets (GOOGLE_SPREADSHEET_ID) is not configured")
 
     manufacturer_key = manufacturer.strip().lower()

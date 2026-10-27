@@ -63,7 +63,7 @@ def start_sync_all(background_tasks: BackgroundTasks) -> SyncAllAcceptedResponse
     source (no code adapter and no DataCrawler_System_Config website) are skipped and
     reported back, rather than failing the whole batch.
     """
-    if not settings.google_spreadsheet_id or not settings.google_sheets_credentials_path:
+    if not settings.google_sheets_configured:
         raise HTTPException(status_code=400, detail="Google Sheets (GOOGLE_SPREADSHEET_ID) is not configured")
 
     spreadsheet = open_admin_spreadsheet(settings.google_sheets_credentials_path, settings.google_spreadsheet_id)

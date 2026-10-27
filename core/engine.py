@@ -213,7 +213,7 @@ def _persist_to_google_sheets(
     no other persistence layer to fall back on, so callers must treat a
     raised exception here as the sync having failed.
     """
-    if not settings.google_spreadsheet_id or not settings.google_sheets_credentials_path:
+    if not settings.google_sheets_configured:
         raise RuntimeError(
             "Google Sheets is not configured (GOOGLE_SPREADSHEET_ID / credentials) -- "
             "there is no database to persist products to instead."

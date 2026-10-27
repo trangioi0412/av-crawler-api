@@ -50,7 +50,7 @@ class JobRecord:
 
 
 def _sync_logs_store() -> SyncLogsStore | None:
-    if not settings.google_spreadsheet_id or not settings.google_sheets_credentials_path:
+    if not settings.google_sheets_configured:
         return None
     try:
         spreadsheet = open_admin_spreadsheet(settings.google_sheets_credentials_path, settings.google_spreadsheet_id)

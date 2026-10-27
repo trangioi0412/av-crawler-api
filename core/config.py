@@ -28,6 +28,10 @@ class Settings(BaseSettings):
         path = Path(self.google_sheets_credentials_file)
         return path if path.is_absolute() else BASE_DIR / path
 
+    @property
+    def google_sheets_configured(self) -> bool:
+        return bool(self.google_spreadsheet_id and self.google_sheets_credentials_path)
+
     # AI-assisted generic extraction (optional -- powers "request a new
     # manufacturer" -> AI preview/approve, for manufacturers with no
     # hand-written adapter). Uses a local Ollama server so there's no
@@ -37,6 +41,11 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen3.5:9b"
 
     # API
+    # Shared secret every /api/* caller must send as `X-API-Key` (see
+    # api/security.py). Unset or empty = every /api/* request is refused,
+    # unless ALLOW_NO_API_KEY=true (local development only).
+    api_key: str | None = None
+    allow_no_api_key: bool = False
     api_prefix: str = "/api"
     cors_origins: list[str] = ["http://localhost:3000"]
 

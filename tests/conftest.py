@@ -19,6 +19,10 @@ import os
 os.environ["GOOGLE_SPREADSHEET_ID"] = "test-spreadsheet-id"
 os.environ["GOOGLE_SHEETS_CREDENTIALS_FILE"] = "test-credentials.json"
 os.environ.setdefault("LOG_LEVEL", "WARNING")
+# Most API tests call /api/* without a key; tests/api/test_security.py
+# covers the key itself (and the fail-closed default) explicitly.
+os.environ["API_KEY"] = ""
+os.environ["ALLOW_NO_API_KEY"] = "true"
 
 import pytest  # noqa: E402
 
@@ -34,7 +38,8 @@ def fake_spreadsheet(monkeypatch) -> FakeSpreadsheet:
 
     # Both modules did `from services.sheets_client import open_spreadsheet`,
     # which binds their own local name -- patching services.sheets_client
-    # alone would not affect those already-imported references.
+    # alone would not affect those already-imported references. Everything
+    # else (routes, job_store, /health/ready) goes through one of these two.
     monkeypatch.setattr("services.google_sheets.open_spreadsheet", _fake_open_spreadsheet)
     monkeypatch.setattr("services.admin_sheets.open_spreadsheet", _fake_open_spreadsheet)
 
@@ -52,3 +57,9 @@ def _reset_job_store():
     job_store_module._jobs.clear()
     yield
     job_store_module._jobs.clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_ready_cache(monkeypatch):
+    """/health/ready caches its result module-level; start each test cold."""
+    monkeypatch.setattr("api.routes.health._ready_cache", None)
