@@ -12,7 +12,7 @@ import pytest
 
 from core.engine import sync_manufacturer_data
 from core.models.job import JobStatus
-from core.models.product import RawProduct
+from core.models.product import NotAProductPage, RawProduct
 from core.registry import ManufacturerRegistry, UnknownManufacturerError
 from manufacturers.base import BaseManufacturerAdapter, ManufacturerConfig
 from services import job_store
@@ -127,3 +127,33 @@ def test_sync_fails_cleanly_when_google_sheets_unconfigured(fake_registry, fake_
 
     assert result.status == JobStatus.FAILED
     assert "Google Sheets" in (result.error or "")
+
+
+class CategoryPageAdapter(FakeAdapter):
+    """One product + one page the AI says is not a product (a category)."""
+
+    def discover_product_urls(self) -> Iterator[str]:
+        yield "https://example.com/1"
+        yield "https://example.com/category"
+
+    def fetch_product(self, url: str) -> str:
+        return url
+
+    def parse(self, raw_content: str, source_url: str) -> RawProduct:
+        if "category" in source_url:
+            raise NotAProductPage(f"AI did not identify a product on this page: {source_url}")
+        return super().parse(raw_content, source_url)
+
+
+def test_sync_counts_non_product_pages_as_skipped_not_failed(fake_registry, fake_spreadsheet):
+    fake_registry.register(
+        "catpage",
+        CategoryPageAdapter,
+        ManufacturerConfig(key="catpage", display_name="Cat", base_url="https://example.com", request_delay_seconds=0),
+    )
+
+    result = sync_manufacturer_data(manufacturer="catpage")
+
+    assert (result.total, result.success, result.failed, result.skipped) == (2, 1, 0, 1)
+    assert result.status == JobStatus.COMPLETED
+    assert not any("category" in w for w in result.warnings)

@@ -25,8 +25,8 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/sync", tags=["sync"])
 
 
-def _run_sync_job(job_id: str, manufacturer: str, mode: str) -> None:
-    sync_manufacturer_data(manufacturer=manufacturer, mode=mode, job_id=job_id)
+def _run_sync_job(job_id: str, manufacturer: str, mode: str, categories: tuple[str, ...] = ()) -> None:
+    sync_manufacturer_data(manufacturer=manufacturer, mode=mode, job_id=job_id, categories=categories)
 
 
 def _run_sync_all(jobs: list[tuple[str, str]]) -> None:
@@ -42,15 +42,16 @@ def _run_sync_all(jobs: list[tuple[str, str]]) -> None:
 @router.post("/manufacturer", response_model=SyncAcceptedResponse, status_code=202)
 def start_sync(request: SyncRequest, background_tasks: BackgroundTasks) -> SyncAcceptedResponse:
     manufacturer_key = request.manufacturer.strip().lower()
+    categories = tuple(c.strip() for c in request.categories if c.strip())
     try:
-        resolve_manufacturer(manufacturer_key)
+        resolve_manufacturer(manufacturer_key, categories)
     except UnknownManufacturerError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     job_id = uuid.uuid4().hex
     job_store.create(job_id=job_id, manufacturer=manufacturer_key, mode=request.mode)
 
-    background_tasks.add_task(_run_sync_job, job_id, manufacturer_key, request.mode)
+    background_tasks.add_task(_run_sync_job, job_id, manufacturer_key, request.mode, categories)
 
     return SyncAcceptedResponse(job_id=job_id, status="queued", manufacturer=manufacturer_key)
 

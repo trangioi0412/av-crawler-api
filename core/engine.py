@@ -39,7 +39,13 @@ from services.google_sheets import GoogleSheetsExporter, build_sheet_row
 logger = get_logger(__name__)
 
 
-def sync_manufacturer_data(manufacturer: str, *, mode: str = SyncMode.FULL.value, job_id: str | None = None) -> SyncResult:
+def sync_manufacturer_data(
+    manufacturer: str,
+    *,
+    mode: str = SyncMode.FULL.value,
+    job_id: str | None = None,
+    categories: tuple[str, ...] = (),
+) -> SyncResult:
     """Synchronize one manufacturer's product catalog.
 
     `manufacturer` resolves to an adapter at runtime (a hand-written code
@@ -60,7 +66,8 @@ def sync_manufacturer_data(manufacturer: str, *, mode: str = SyncMode.FULL.value
         )
 
     manufacturer_key = manufacturer.strip().lower()
-    adapter_cls, config = resolve_manufacturer(manufacturer_key)  # raises UnknownManufacturerError for unknown keys
+    # raises UnknownManufacturerError for unknown keys
+    adapter_cls, config = resolve_manufacturer(manufacturer_key, categories)
     adapter = registry.get_ad_hoc(adapter_cls, config)
     manufacturer_key = adapter.config.key
 
@@ -92,6 +99,14 @@ def sync_manufacturer_data(manufacturer: str, *, mode: str = SyncMode.FULL.value
 
         for crawl_result in adapter.crawl_urls(urls):
             processed += 1
+
+            if crawl_result.not_a_product:
+                # A category/docs page discovery could not rule out: the AI
+                # looked and found no product. Expected, not a failure.
+                skipped += 1
+                log.info("Skipped non-product page: %s", crawl_result.source_url, extra=log_ctx)
+                _flush_progress(job_id, total, processed, success, failed, skipped)
+                continue
 
             if not crawl_result.ok:
                 failed += 1

@@ -63,6 +63,13 @@ class ValidationResult:
         return self.status != ValidationStatus.INVALID
 
 
+class NotAProductPage(ValueError):
+    """The page was fetched fine but holds no single product (a category
+    listing, docs page, ...). Generic discovery cannot always tell these
+    apart from products up front, so it is an expected outcome, counted as
+    skipped rather than failed."""
+
+
 @dataclass
 class CrawlResult:
     """Wraps one adapter.crawl() item so a single bad product can't raise
@@ -71,6 +78,7 @@ class CrawlResult:
     source_url: str
     raw_product: RawProduct | None = None
     error: str | None = None
+    not_a_product: bool = False
 
     @property
     def ok(self) -> bool:

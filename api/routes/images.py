@@ -10,14 +10,14 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 
 from api.schemas import ImageDownloadResponse
-from core.config import BASE_DIR, settings
+from core.config import settings
 from core.registry import registry
 from services.google_sheets import GoogleSheetsExporter
-from services.image_downloader import download_manufacturer_images
+from services.image_downloader import brand_folder_name, download_manufacturer_images
 
 router = APIRouter(prefix="/images", tags=["images"])
 
-DATA_DIR = BASE_DIR / "Data"
+DATA_DIR = settings.data_dir
 
 
 @router.post("/download", response_model=ImageDownloadResponse)
@@ -34,6 +34,11 @@ def download_images(manufacturer: str) -> ImageDownloadResponse:
     # known reason to need one.
     ca_bundle_path = registry.get_config(manufacturer_key).ca_bundle_path if registry.is_registered(manufacturer_key) else None
 
+    try:
+        brand_folder_name(manufacturer_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     exporter = GoogleSheetsExporter(settings.google_sheets_credentials_path, settings.google_spreadsheet_id)
     result = download_manufacturer_images(exporter, manufacturer_key, DATA_DIR, ca_bundle_path=ca_bundle_path)
 
@@ -44,4 +49,5 @@ def download_images(manufacturer: str) -> ImageDownloadResponse:
         skipped_existing=result.skipped_existing,
         skipped_no_title=result.skipped_no_title,
         failed=result.failed,
+        under_min_images=result.under_min_images,
     )

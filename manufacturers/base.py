@@ -11,7 +11,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Iterable, Iterator
 
-from core.models.product import CrawlResult, RawProduct
+from core.models.product import CrawlResult, NotAProductPage, RawProduct
 from services.http_client import CrawlHttpClient
 
 
@@ -81,6 +81,8 @@ class BaseManufacturerAdapter(ABC):
                 raw_content = self.fetch_product(url)
                 product = self.parse(raw_content, url)
                 yield CrawlResult(source_url=url, raw_product=product)
+            except NotAProductPage as exc:
+                yield CrawlResult(source_url=url, error=f"{type(exc).__name__}: {exc}", not_a_product=True)
             except Exception as exc:  # noqa: BLE001 - intentional: isolate per-item failures
                 yield CrawlResult(source_url=url, error=f"{type(exc).__name__}: {exc}")
 

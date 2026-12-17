@@ -119,4 +119,58 @@ def test_records_failed_downloads_without_aborting_the_rest(tmp_path: Path):
     assert result.downloaded == 1
     assert len(result.failed) == 1
     assert "https://example.com/broken.jpg" in result.failed[0]
-    assert (tmp_path / "hdcvt" / "Widget_(1).jpg").read_bytes() == b"IMG-OK"
+    # A failed URL does not use up a slot: the next good one becomes the main image.
+    assert (tmp_path / "hdcvt" / "Widget.jpg").read_bytes() == b"IMG-OK"
+    assert result.under_min_images == ["Widget: 1 ảnh"]
+
+
+@responses.activate
+def test_downloads_at_most_three_images_per_product(tmp_path: Path):
+    urls = [f"https://example.com/{i}.jpg" for i in range(5)]
+    for i, url in enumerate(urls):
+        responses.add(responses.GET, url, body=f"IMG-{i}".encode(), content_type="image/jpeg")
+    exporter = FakeExporter([{"Title": "Widget", "image": "\n".join(urls)}])
+
+    result = download_manufacturer_images(exporter, "hdcvt", tmp_path)
+
+    assert result.downloaded == 3
+    assert len(responses.calls) == 3
+    assert sorted(p.name for p in (tmp_path / "hdcvt").iterdir()) == ["Widget.jpg", "Widget_(1).jpg", "Widget_(2).jpg"]
+    assert result.under_min_images == []
+
+
+@responses.activate
+def test_falls_back_to_spare_urls_to_reach_the_quota(tmp_path: Path):
+    responses.add(responses.GET, "https://example.com/0.jpg", status=404)
+    for i in (1, 2, 3):
+        responses.add(responses.GET, f"https://example.com/{i}.jpg", body=f"IMG-{i}".encode(), content_type="image/jpeg")
+    exporter = FakeExporter(
+        [{"Title": "Widget", "image": "\n".join(f"https://example.com/{i}.jpg" for i in range(4))}]
+    )
+
+    result = download_manufacturer_images(exporter, "hdcvt", tmp_path)
+
+    assert result.downloaded == 3
+    assert (tmp_path / "hdcvt" / "Widget.jpg").read_bytes() == b"IMG-1"
+    assert (tmp_path / "hdcvt" / "Widget_(2).jpg").read_bytes() == b"IMG-3"
+
+
+@responses.activate
+def test_rejects_non_image_responses_and_leaves_no_file(tmp_path: Path):
+    responses.add(responses.GET, "https://example.com/a.jpg", body=b"<html>login</html>", content_type="text/html")
+    exporter = FakeExporter([{"Title": "Widget", "image": "https://example.com/a.jpg"}])
+
+    result = download_manufacturer_images(exporter, "hdcvt", tmp_path)
+
+    assert result.downloaded == 0
+    assert "không phải ảnh" in result.failed[0]
+    assert list((tmp_path / "hdcvt").iterdir()) == []
+    assert result.under_min_images == ["Widget: 0 ảnh"]
+
+
+def test_rejects_a_brand_name_that_escapes_the_data_dir(tmp_path: Path):
+    import pytest
+
+    with pytest.raises(ValueError):
+        download_manufacturer_images(FakeExporter([]), "../outside", tmp_path)
+    assert not (tmp_path.parent / "outside").exists()

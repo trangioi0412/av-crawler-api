@@ -39,6 +39,16 @@ class Settings(BaseSettings):
     # another machine.
     ollama_host: str = "http://localhost:11434"
     ollama_model: str = "qwen3.5:9b"
+    # Bearer token for a remote Ollama behind an auth-checking proxy;
+    # unset for a local Ollama.
+    ollama_api_key: str | None = None
+    # Optional cap on products per AI-assisted sync (each costs one LLM
+    # call). Unset = sync every product the adapter discovers.
+    ai_max_products: int | None = None
+
+    # Where /api/images/download writes Data/<manufacturer>/. On a host with
+    # an ephemeral filesystem (e.g. Render) point this at a mounted disk.
+    data_dir: Path = BASE_DIR / "Data"
 
     # API
     # Shared secret every /api/* caller must send as `X-API-Key` (see

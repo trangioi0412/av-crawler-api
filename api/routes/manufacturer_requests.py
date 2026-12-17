@@ -18,6 +18,7 @@ row's lifecycle:
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 
@@ -131,11 +132,13 @@ def preview_manufacturer_request(slug: str) -> AiPreviewResponse:
     if not website_url:
         raise HTTPException(status_code=400, detail="This request has no website_url to crawl")
 
-    config = build_ai_config(slug, row.get("Tên hãng") or slug, website_url)
+    # Capped config so discovery stops after a few URLs instead of walking
+    # the whole site (which can outlast the caller's HTTP timeout).
+    config = replace(build_ai_config(slug, row.get("Tên hãng") or slug, website_url), max_products=_PREVIEW_SAMPLE_SIZE)
     adapter = registry.get_ad_hoc(GenericAIAdapter, config)
 
     try:
-        urls = list(adapter.discover_product_urls())[:_PREVIEW_SAMPLE_SIZE]
+        urls = list(adapter.discover_product_urls())
         if not urls:
             raise HTTPException(
                 status_code=422,

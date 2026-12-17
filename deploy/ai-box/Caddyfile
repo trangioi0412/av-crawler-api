@@ -1,0 +1,23 @@
+# Auth proxy in front of Ollama on the AI machine. Ollama has no auth of
+# its own, so it stays bound to 127.0.0.1:11434 and only this proxy (port
+# 11435, reached through Cloudflare Tunnel) is exposed.
+#
+# Run with the token in the environment:
+#   set OLLAMA_PROXY_KEY=<same value as OLLAMA_API_KEY on Render>
+#   caddy run --config Caddyfile
+:11435 {
+	@authorized header Authorization "Bearer {$OLLAMA_PROXY_KEY}"
+
+	handle @authorized {
+		reverse_proxy 127.0.0.1:11434 {
+			# Ollama rejects requests whose Host isn't local.
+			header_up Host localhost:11434
+			# Stream NDJSON chunks through as they arrive.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		respond "Unauthorized" 401
+	}
+}

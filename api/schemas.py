@@ -15,6 +15,10 @@ class ManufacturerOut(BaseModel):
 class SyncRequest(BaseModel):
     manufacturer: str = Field(..., description="Manufacturer key, e.g. 'hdcvt' or a slugified brand name")
     mode: str = Field("full", description="'full' (default). 'incremental' is reserved for future use.")
+    categories: list[str] = Field(
+        default_factory=list,
+        description="Category paths or URLs on the brand's site (e.g. '/products/cameras/'). Empty = every product.",
+    )
 
 
 class SyncAcceptedResponse(BaseModel):
@@ -111,3 +115,7 @@ class ImageDownloadResponse(BaseModel):
     skipped_existing: int
     skipped_no_title: int
     failed: list[str] = Field(default_factory=list, description="'<url>: <error>' for every image that failed to download")
+    under_min_images: list[str] = Field(
+        default_factory=list,
+        description="'<Title>: <n> ảnh' for every product left with fewer than the minimum (2) images",
+    )

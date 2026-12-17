@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 import requests
 
@@ -39,6 +40,7 @@ Read the page text below and return ONLY a single JSON object (no markdown, no e
 }}
 
 Rules:
+- Software, apps, utilities, plugins and firmware tools offered by the manufacturer count as products.
 - If the page is clearly NOT a single product (e.g. a category listing, news article, contact page), set "name" to null and leave other fields empty.
 - Only include specifications that are actually stated on the page. Do not invent values.
 - Return valid JSON only.
@@ -57,9 +59,12 @@ class OllamaExtractionError(Exception):
 
 
 class OllamaClient:
-    def __init__(self, host: str, model: str) -> None:
+    def __init__(self, host: str, model: str, api_key: str | None = None) -> None:
         self._host = host.rstrip("/")
         self._model = model
+        # Ollama itself has no auth. When it runs on another machine it sits
+        # behind a reverse proxy that checks this bearer token (see README).
+        self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     def extract_product(self, *, url: str, page_text: str) -> dict:
         """Returns a dict matching the schema in `_EXTRACTION_PROMPT`.
@@ -71,13 +76,21 @@ class OllamaClient:
         """
         prompt = _EXTRACTION_PROMPT.format(url=url, text=page_text[:8000])
 
+        # Streamed (NDJSON, one {"response": "<chunk>", "done": ...} per
+        # line) rather than one blocking response: a call takes ~110s, and a
+        # proxy in front of a remote Ollama (Cloudflare: 100s) drops requests
+        # that send nothing back for that long. `timeout` on a streamed
+        # request bounds each read, so the total is enforced separately.
+        started_at = time.monotonic()
+        chunks: list[str] = []
         try:
-            response = requests.post(
+            with requests.post(
                 f"{self._host}/api/generate",
+                headers=self._headers,
                 json={
                     "model": self._model,
                     "prompt": prompt,
-                    "stream": False,
+                    "stream": True,
                     "format": "json",
                     "think": False,  # Qwen3's "thinking" mode burns most of the
                     # timeout budget on reasoning tokens before ever emitting
@@ -85,13 +98,24 @@ class OllamaClient:
                     "options": {"temperature": 0.1, "num_predict": _MAX_OUTPUT_TOKENS},
                 },
                 timeout=_TIMEOUT_SECONDS,
-            )
-            response.raise_for_status()
-        except requests.RequestException as exc:
+                stream=True,
+            ) as response:
+                response.raise_for_status()
+                for line in response.iter_lines():
+                    if time.monotonic() - started_at > _TIMEOUT_SECONDS:
+                        raise OllamaExtractionError(f"Ollama took longer than {_TIMEOUT_SECONDS:.0f}s")
+                    if not line:
+                        continue
+                    event = json.loads(line)
+                    if event.get("error"):
+                        raise OllamaExtractionError(f"Ollama error: {event['error']}")
+                    chunks.append(event.get("response", ""))
+                    if event.get("done"):
+                        break
+        except (requests.RequestException, json.JSONDecodeError) as exc:
             raise OllamaExtractionError(f"Ollama request failed: {exc}") from exc
 
-        raw_output = response.json().get("response", "")
-        return self._parse_json_response(raw_output)
+        return self._parse_json_response("".join(chunks))
 
     @staticmethod
     def _parse_json_response(raw_output: str) -> dict:

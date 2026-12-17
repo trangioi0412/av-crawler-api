@@ -1,0 +1,33 @@
+# Render Blueprint: the sync API as one always-on web service.
+# Secrets marked `sync: false` are entered in the Render dashboard on first
+# deploy; the Google service-account key goes in as a Secret File named
+# google-service-account.json (Render mounts it under /etc/secrets/).
+services:
+  - type: web
+    name: av-crawler-api
+    runtime: python
+    # Not "free": a free instance sleeps after 15 min idle, which drops the
+    # in-memory job list (services/job_store.py) and adds a cold start.
+    plan: starter
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    # One worker only: sync job state lives in this process's memory.
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: API_KEY
+        generateValue: true
+      - key: GOOGLE_SPREADSHEET_ID
+        sync: false
+      - key: GOOGLE_SHEETS_CREDENTIALS_FILE
+        value: /etc/secrets/google-service-account.json
+      - key: OLLAMA_HOST
+        sync: false
+      - key: OLLAMA_API_KEY
+        sync: false
+      - key: OLLAMA_MODEL
+        value: qwen3.5:9b
+      - key: LOG_LEVEL
+        value: INFO
